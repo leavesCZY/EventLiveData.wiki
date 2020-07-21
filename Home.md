@@ -222,7 +222,7 @@ EventLiveData 已开源到 GitHub：https://github.com/leavesC/EventLiveData ，
 
 ```groovy
 	dependencies {
-	     implementation 'com.github.leavesC:EventLiveData:0.1.0'
+	     implementation 'com.github.leavesC:EventLiveData:latest_version'
 	}
 ```
 
