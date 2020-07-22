@@ -4,9 +4,11 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
 
 #### 一、场景假设
 
+这里先来假设两种场景，先让读者体会到 LiveData 相对实际业务上具有的局限性
+
 - 第一种场景：
 
-假设当前你的 App 包含一个**圈子列表页面**，每个圈子 item 包含了**一个按钮**用于改变对此圈子的**关注状态**，点击 item 可以跳转到**圈子详情页**，在详情页也包含一个按钮用于改变圈子的关注状态
+假设当前你的 App 包含一个**圈子列表页面**，每个圈子 item 包含了一个按钮用于改变对此圈子的**关注状态**，点击 item 可以跳转到**圈子详情页**，在详情页也包含一个按钮用于改变圈子的关注状态
 
 然后，产品经理要求：当从**圈子列表页**跳转到**圈子详情页**时，在**圈子详情页**改变了关注状态后，回到**圈子列表页**时也要实时显示当前的最新关注状态
 
@@ -29,6 +31,8 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
 
 如果 UI 设计师对**圈子列表页**的关注按钮设计了一个非常花里胡哨的动画，在关注时要执行一个几百毫秒的动画，那么按照以上的代码逻辑，当用户在**圈子详情页关注了圈子后**，回到**圈子列表页**时用户就会非常奇怪地看到关注按钮自己执行了动画。然后此时测试又来提 bug 了，要求在**圈子详情页**改变了关注状态后，**在圈子列表页不要执行动画**，直接改变关注状态即可。此时我们就不得不对动画的执行条件做区分了，从而加大我们业务的复杂度。**而这问题的出现根源就是因为 LiveData 在绑定了生命周期的情况下只会在 Activity onResume 的时候才进行回调，而此时用户都已经可以看到 Activity 处于前台了**
 
+---
+
 很好，基于以上现状，我们再来总结下我们的需求：
 
 1. 希望 Activity 在 observe 一个 LiveData 后不会收到其之前的旧值，即 Activity 只希望收到 LiveData 在 observe 后新改变的值
@@ -40,7 +44,7 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
 
 基于以上需求，我实现了 [EventLiveData](https://github.com/leavesC/EventLiveData) 来扩展原生 LiveData 的功能，在继续保持原生 LiveData 原有功能的同时，也扩展了以下几个功能入口：
 
-原有功能：
+首先，你可以把 EventLiveData 当做原生的 LiveData 来使用，以下方法和 LiveData 完全一样：
 
 ```kotlin
 	/**
@@ -65,7 +69,9 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
 
 ```
 
-新扩展的功能：
+##### 2.1、observeEvent 、 observeEventForever
+
+如果你希望在 observe 后不会收到旧值，则可以使用 `observeEvent` 、`observeEventForever ` 两个方法，两者的区别仅在于是否绑定了生命周期：
 
 ```kotlin
    /**
@@ -81,6 +87,23 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
     }
 
     /**
+     * 不具备生命周期安全的保障
+     * 此方法不会向 Observer 回调旧值，即 EventLiveData 只会向 Observer 回调在调用 observeEvent 之后收到的值
+     * @param observer
+     */
+    @MainThread
+    fun observeEventForever(observer: Observer<T>) {
+        ···
+    }
+
+```
+
+##### 2.2、observeAlive
+
+如果你希望在 onCreate 之后和 onDestory 之前均能收到数据回调，则可以使用 `observeAlive` 方法 
+
+```kotlin
+    /**
      * 相比 LiveData 会具备更长的生命周期
      * 在 onCreate 之后和 onDestroy 之前均能收到 Observer 回调，并在 onDestroy 时自动移除监听
      * @param owner
@@ -90,7 +113,13 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
     fun observeAlive(owner: LifecycleOwner, observer: Observer<T>) {
         ···
     }
+```
 
+##### 2.3、observeAliveEvent
+
+如果你即不想收到旧值，又希望在 onCreate 之后和 onDestory 之前均能收到数据回调，则可以使用 `observeAliveEvent`
+
+```kotlin
     /**
      * 相比 LiveData 会具备更长的生命周期
      * 在 onCreate 之后和 onDestroy 之前均能收到 Observer 回调，并在 onDestroy 时自动移除监听
@@ -102,27 +131,15 @@ Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很
     fun observeAliveEvent(owner: LifecycleOwner, observer: Observer<T>) {
         ···
     }
-
-    /**
-     * 不具备生命周期安全的保障
-     * 此方法不会向 Observer 回调旧值，即 EventLiveData 只会向 Observer 回调在调用 observeEvent 之后收到的值
-     * @param observer
-     */
-    @MainThread
-    fun observeEventForever(observer: Observer<T>) {
-        ···
-    }
 ```
+
+##### 2.4、postValue
 
 向 [EventLiveData](https://github.com/leavesC/EventLiveData) 传递值的入口统一为了 `postValue(value: T)` 方法，内部会根据调用者所在线程自动进行线程切换
 
 ```kotlin
     fun postValue(value: T) {
-        if (EventTaskExecutor.isMainThread) {
-            setValue(value)
-        } else {
-            postValueReal(value)
-        }
+        ···
     }
 ```
 
@@ -202,11 +219,11 @@ LiveData 内部包含一个 `mVersion` 来记录**当前值的新旧程度**，�
     }
 ```
 
-EventLiveData 的实现原理就是基于以上两点，虽然听起来简单，但这都是基于了解了 LiveData 的基础上，不熟悉的同学可以先看下我对 LiveData 的源码解析文章
+EventLiveData 的实现原理就是基于以上两点，虽然听起来简单，但这都是基于了解了 LiveData 的实现逻辑的基础上，不熟悉的同学可以先看下我对 LiveData 的源码解析文章
 
 #### 四、引入依赖
 
-EventLiveData 已开源到 GitHub：https://github.com/leavesC/EventLiveData ，且已发布到第三方代码托管库，需要的同学可以直接以以下方法来引入依赖
+EventLiveData 已开源到 GitHub：https://github.com/leavesC/EventLiveData ，且已发布到第三方代码托管库，读者可以直接以以下方法来引入依赖
 
 添加远程依赖库地址
 
@@ -222,7 +239,7 @@ EventLiveData 已开源到 GitHub：https://github.com/leavesC/EventLiveData ，
 
 ```groovy
 	dependencies {
-	     implementation 'com.github.leavesC:EventLiveData:latest_version'
+	     implementation 'com.github.leavesC:EventLiveData:0.1.0'
 	}
 ```
 
