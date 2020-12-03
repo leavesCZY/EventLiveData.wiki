@@ -1,155 +1,164 @@
-Jetpack LiveData 这个组件对于现在的 Android 开发者来说应该是很熟悉的了吧？那么，你是否也曾经困扰于以下的业务场景呢？（哈哈哈哈哈，你必须困扰，不然本篇文章我也吹不下去了。当然，即使你没有遇到过这种业务场景，本篇文章也为你以后遇到相同问题时（大概率会遇到）提供了解决方案和解决思路）
+### 一、架构指南
 
-这里先放下 GitHub 链接：https://github.com/leavesC/EventLiveData
+我们在日常的开发中，经常会讲到 MVC、MVP、MVVM 等多种开发模式，这其实都是**应用架构**的不同呈现方式，你目前又是使用的什么架构模式呢？
 
-#### 一、场景假设
+一个好的架构，其至少应该遵循两个原则
 
-这里先来假设两种场景，先让读者体会到 LiveData 相对实际业务上具有的局限性
+- 关注点分离。关注点分离指的是架构中的每一层应只专注于实现某一特定目的。一种常见的错误就是在 `Activity` 或 `Fragment` 中编写所有代码（例如，直接在界面层完成网络请求），这种基于界面的类应仅包含与系统和用户交互的逻辑，你应该使这些类尽可能保持精简，这样可以避免许多与生命周期相关的问题
+- 通过模型驱动界面。模型是指负责处理应用数据的组件，模型应独立于应用的界面层和其它应用组件，这样才能不受应用的生命周期以及相关的关注点的影响
 
-- 第一种场景：
+关于第一点。对于一个移动设备来说，其拥有的资源是固定且极其有限的，系统可能会随时终止某些应用进程以便为前台进程腾出内存空间。而且，即使是对于前台进程来说，我们也并非拥有`Activity` 和`Fragment`的完全所有权，系统也可能会随时因为**内存空间不足**或者**系统配置更改**等意外情况而销毁它们。关注点分离希望将各个层次的职责划分开，避免将用户数据和界面的生命周期强绑定，这样当意外情况发生时用户数据才不会随之一起被销毁
 
-假设当前你的 App 包含一个**圈子列表页面**，每个圈子 item 包含了一个按钮用于改变对此圈子的**关注状态**，点击 item 可以跳转到**圈子详情页**，在详情页也包含一个按钮用于改变圈子的关注状态
+关于第二点。通过模型驱动界面，即界面对模型来说应该是相当于一个观察者而独立存在，界面不应该直接持有数据。界面通过观察数据的变化来驱动自身，模型也可以通过改变自身来驱动界面更改。这里指的模型最好是**持久性模型**，即模型的生命周期需要比界面甚至应用进程更加长，典型代表即 Jetpack 中的 ViewModel 和 Room。这样当有意外情况发生时，用户也不会丢失数据，我们可以在随后就为用户恢复数据
 
-然后，产品经理要求：当从**圈子列表页**跳转到**圈子详情页**时，在**圈子详情页**改变了关注状态后，回到**圈子列表页**时也要实时显示当前的最新关注状态
+Google 推荐的应用架构图如下所示
 
-此时，凭直觉我们就会写这样一行代码：
+![](https://s3.ax1x.com/2020/12/03/DT2Z7Q.png)
+
+当中，每个组件仅依赖于其下一级的组件。ViewModel 就是**关注点分离原则**的一个具体实现，是作为用户数据的**承载体**和**处理者**而存在的，Activity/Fragment 仅依赖于 ViewModel，ViewModel 就用于响应界面层的输入和驱动界面层变化，Repository 用于为 ViewModel 提供一个单一的数据来源及数据存储域，Repository 可以同时依赖于持久性数据模型和远程后端数据源
+
+### 二、LiveData 的优势
+
+**本文主要讨论的就是 ViewModel 所包含的 LiveData**
+
+从 Google 官方推荐的应用架构图可以看到，[LiveData](https://developer.android.google.cn/topic/libraries/architecture/livedata) 是包含在 ViewModel 中的。LiveData 是一种可观察的数据存储器，Activity/Fragment 是观察者，LiveData 是被观察者。LiveData 具有生命周期感知能力，当我们向 LiveData 注册了一个和 LifecycleOwner 相绑定的 Observer 时，如果 LifecycleOwner 的生命周期处于[`STARTED`](https://developer.android.google.cn/reference/androidx/lifecycle/Lifecycle.State#STARTED) 或 [`RESUMED`](https://developer.android.google.cn/reference/androidx/lifecycle/Lifecycle.State#RESUMED) 状态，则认为该观察者当前处于活跃状态，此时 LiveData 才允许向观察者发送事件通知，非活跃状态的观察者不会收到任何事件通知。且当 LifecycleOwner  的状态变为[`DESTROYED`](https://developer.android.google.cn/reference/androidx/lifecycle/Lifecycle.State#DESTROYED)时，LiveData 会自动解除和观察者之间的绑定关系，以防止内存泄漏和过多的内存消耗。所以说，Activity/Fragment 无需和 LiveData 创建明确且严格的依赖路径，LiveData 具有生命周期感知能力
+
+ViewModel 和 LiveData 都可以看做是对**关注点分离**和**通过模型驱动界面**原则的一个共同实现，ViewModel 提供了让用户数据独立于界面而存在的能力，LiveData 提供了安全地通知并驱动界面变化的能力
+
+### 三、LiveData 的缺陷
+
+LiveData 的设计初衷就决定了其具有以下三点缺陷（或者说特性）：
+
+1. 只在 Observer 至少处于 STARTED 状态时才能收到事件通知。Activity 只有在回调了 onStart 方法后且 onPause 方法前才能收到事件通知
+2. 旧值可以被新值直接掩盖。当 Activity 处于后台时，如果 LiveData 先后接收到了多个值，那么当 Activity 回到前台时也只会收到最新值的一次回调，旧值直接被掩盖了，Activity 完全不会感受到旧值的存在
+3. LiveData 是**黏性**的。假设存在一个静态的 LiveData 变量，且已经包含了数据，对其进行监听的 Activity 都会收到其当前值得回调通知，即收到了黏性消息，这个概念就类似于 EventBus 中的 StickyEvent
+
+以上三点特性都是由于界面层的特点来决定的：当界面处于后台时，此时就完全没有必要更新界面，因为此时界面对用户来说完全不可见，且界面有可能再也没有机会回到前台了，所以只有当界面回到前台时更新操作才是有意义的。此外，对于 LiveData 所代表的界面状态值来说，我们往往需要的只是其最新状态，不需要处理中间值。此外，当界面被意外销毁后，我们需要根据已有的数据来进行界面重建，所以 LiveData 被设计为黏性的
+
+### 四、LiveData 作为消息通知组件
+
+如果将 LiveData 单纯地作为界面层状态更新的载体来看待的话，那么以上三点特性就挺合情合理的了。但如果我们是将 LiveData 作为应用全局的消息通知组件的话，这三个特性就会给我们带来困扰了
+
+相信很多开发者都尝试过将一个 LiveData 实例声明为静态变量，然后多个 Activity 通过同时监听该 LiveData 来实现数据通信，就像以下代码所示。这种方式的优点是：**能够简单地实现跨页面通信，且能保障生命周期安全**。缺点是：**在 Activity 处于 onStop 状态时无法收到通知，会收到黏性消息这种脏数据**
 
 ```kotlin
-    companion object {
+	object FocusRepository {
 
-        //String 表示圈子ID，Boolean 表示对该圈子的关注状态
-        val focusLiveData = MutableLiveData<Pair<String, Boolean>>()
+        val focusedLiveData = MutableLiveData<Boolean>()
+
+    }
+
+    class UserActivity : AppCompatActivity() {
+
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            setContentView(R.layout.activity_user)
+            //建立监听
+            FocusRepository.focusedLiveData.observe(this, Observer {
+
+            })
+        }
+
+    }
+
+    class FocusActivity : AppCompatActivity() {
+
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            setContentView(R.layout.activity_focus)
+            //建立监听
+            FocusRepository.focusedLiveData.observe(this, Observer {
+
+            })
+        }
 
     }
 ```
 
-声明一个全局静态变量 `focusLiveData` ，在**圈子详情页**如果改变了关注状态，则向 `focusLiveData postValue`，透传出当前最新的关注状态。然后在**圈子列表页面**对 `focusLiveData` 进行监听，当接收到事件回调时则自动刷新列表从而拿到最新的关注状态
+### 五、EventLiveData
 
-依靠直觉写出以上代码后，产品经理的需求我们也~~完美地实现了~~？并没有！因为此时又带来了一个新的问题！正常情况下当我们进入**圈子列表页面**时是会自动通过网络请求从服务器拉取数据的，而如果此时 `focusLiveData` 本身就是有值的，那我们刚进入**圈子列表页面**时就会收到旧值导致的事件回调！！！从而导致页面被刷新了两次，此时测试可能就会来给你提 bug 了。**而这问题的出现根源就是因为 focusLiveData 会持有旧值，相当于使得 Activity 收到了一个粘性事件** 
+考虑到 LiveData 不那么适合用做全局的消息通知组件，所以我就基于其源码实现了一个改良版的 EventLiveData，以此来解决 LiveData 第一个和第三个缺陷。EventLiveData 在使用上基本 LiveData 一样，只是对其进行了功能扩展
 
-- 第二种场景
-
-如果 UI 设计师对**圈子列表页**的关注按钮设计了一个非常花里胡哨的动画，在关注时要执行一个几百毫秒的动画，那么按照以上的代码逻辑，当用户在**圈子详情页关注了圈子后**，回到**圈子列表页**时用户就会非常奇怪地看到关注按钮自己执行了动画。然后此时测试又来提 bug 了，要求在**圈子详情页**改变了关注状态后，**在圈子列表页不要执行动画**，直接改变关注状态即可。此时我们就不得不对动画的执行条件做区分了，从而加大我们业务的复杂度。**而这问题的出现根源就是因为 LiveData 在绑定了生命周期的情况下只会在 Activity onResume 的时候才进行回调，而此时用户都已经可以看到 Activity 处于前台了**
-
----
-
-很好，基于以上现状，我们再来总结下我们的需求：
-
-1. 希望 Activity 在 observe 一个 LiveData 后不会收到其之前的旧值，即 Activity 只希望收到 LiveData 在 observe 后新改变的值
-2. 希望 Activity 在 **onCreate 之后且 onDestory 之前**均能收到 LiveData 的回调值，而不仅仅是被限制在 **onResume** 状态。在 LiveData 的开发者看来，只有处于 onResume 状态时 Activity 对于用户来说才是可见的，此时进行数据回调才是最有意义的；当然，大部分情况的确如此，但按我上面所说的业务场景，有时候我们还是希望能在 Activity 回到前台前就完成数据回调及相应的 UI 更新
-3. 业务场景是复杂多变的，希望 LiveData 能够具备以上两种功能的组合，那我们才能按需取用
-4. 在具备以上功能的同时，还希望 LiveData 也还能继续拥有其原有的功能特性，即希望以上所述的三点功能是在原有的 LiveData 的基础上进行扩展，而不仅仅是直接取代
-
-#### 二、方法介绍
-
-基于以上需求，我实现了 [EventLiveData](https://github.com/leavesC/EventLiveData) 来扩展原生 LiveData 的功能，在继续保持原生 LiveData 原有功能的同时，也扩展了以下几个功能入口：
-
-首先，你可以把 EventLiveData 当做原生的 LiveData 来使用，以下方法和 LiveData 完全一样：
+发送消息：
 
 ```kotlin
-	/**
-     * 在生命周期安全的整体保障上和 LiveData 完全一样
-     * 在 onResume 时接收 Observer 回调，并在 onDestroy 前自动移除监听
-     * @param owner
-     * @param observer
-     */
-    @MainThread
-    fun observe(owner: LifecycleOwner, observer: Observer<T>) {
-        ···
-    }
+        val eventLiveData = EventLiveData<String>()
 
-	/**
-     * 不具备生命周期安全的保障，使用上和 LiveData 完全一样
-     * @param observer
-     */
-    @MainThread
-    fun observeForever(observer: Observer<T>) {
-        ···
-    }
-
+        //主线程调用
+        eventLiveData.setValue("leavesC")
+        //子线程调用
+        eventLiveData.postValue("leavesC")
+        //任意线程都可以调用，内部会自动判断线程
+        eventLiveData.submitValue("leavesC")
 ```
 
-##### 2.1、observeEvent 、 observeEventForever
-
-如果你希望在 observe 后不会收到旧值，则可以使用 `observeEvent` 、`observeEventForever ` 两个方法，两者的区别仅在于是否绑定了生命周期：
+不接收黏性消息：
 
 ```kotlin
-   /**
-     * 在生命周期安全的整体保障上和 LiveData 完全一样
-     * 在 onResume 时接收 Observer 回调，并在 onDestroy 前自动移除监听
-     * 但此方法不会向 Observer 回调旧值，即 EventLiveData 只会向 Observer 回调在调用 observeEvent 之后收到的值
-     * @param owner
-     * @param observer
-     */
-    @MainThread
-    fun observeEvent(owner: LifecycleOwner, observer: Observer<T>) {
-        ···
-    }
+        //不接收黏性消息，即不会收到在 observe 之前的消息
+        //在 onResume 之后和 onDestroy 之前均能收到 Observer 回调
+        eventLiveData.observe(LifecycleOwner, Observer {
 
-    /**
-     * 不具备生命周期安全的保障
-     * 此方法不会向 Observer 回调旧值，即 EventLiveData 只会向 Observer 回调在调用 observeEvent 之后收到的值
-     * @param observer
-     */
-    @MainThread
-    fun observeEventForever(observer: Observer<T>) {
-        ···
-    }
+        })
 
+        //不接收黏性消息，即不会收到在 observe 之前的消息
+        //在 onCreate 之后和 onDestroy 之前均能收到 Observer 回调
+        eventLiveData.observe(LifecycleOwner, Observer {
+
+        }, false)
 ```
 
-##### 2.2、observeAlive
-
-如果你希望在 onCreate 之后和 onDestory 之前均能收到数据回调，则可以使用 `observeAlive` 方法 
+接收黏性消息：
 
 ```kotlin
-    /**
-     * 相比 LiveData 会具备更长的生命周期
-     * 在 onCreate 之后和 onDestroy 之前均能收到 Observer 回调，并在 onDestroy 时自动移除监听
-     * @param owner
-     * @param observer
-     */
-    @MainThread
-    fun observeAlive(owner: LifecycleOwner, observer: Observer<T>) {
-        ···
-    }
+        //接收黏性消息，即会收到在 observe 之前的消息
+        //在 onResume 之后和 onDestroy 之前均能收到 Observer 回调
+        eventLiveData.observeSticky(LifecycleOwner, Observer {
+
+        })
+
+        //接收黏性消息，即会收到在 observe 之前的消息
+        //在 onCreate 之后和 onDestroy 之前均能收到 Observer 回调
+        eventLiveData.observeSticky(LifecycleOwner, Observer {
+
+        }, false)
 ```
 
-##### 2.3、observeAliveEvent
-
-如果你即不想收到旧值，又希望在 onCreate 之后和 onDestory 之前均能收到数据回调，则可以使用 `observeAliveEvent`
+不和生命周期绑定：
 
 ```kotlin
-    /**
-     * 相比 LiveData 会具备更长的生命周期
-     * 在 onCreate 之后和 onDestroy 之前均能收到 Observer 回调，并在 onDestroy 时自动移除监听
-     * 但此方法不会向 Observer 回调旧值，即 EventLiveData 只会向 Observer 回调在调用 observeEvent 之后收到的值
-     * @param owner
-     * @param observer
-     */
-    @MainThread
-    fun observeAliveEvent(owner: LifecycleOwner, observer: Observer<T>) {
-        ···
-    }
+        //不接收黏性消息，即不会收到在 observe 之前的消息
+        eventLiveData.observeForever(Observer {
+
+        })
+
+        //接收黏性消息，即会收到在 observe 之前的消息
+        eventLiveData.observeForeverSticky(Observer {
+
+        })
 ```
 
-##### 2.4、postValue
+### 六、引入依赖
 
-向 [EventLiveData](https://github.com/leavesC/EventLiveData) 传递值的入口统一为了 `postValue(value: T)` 方法，内部会根据调用者所在线程自动进行线程切换
+EventLiveData 已托管到 jitpack，可以直接远程依赖。GitHub 地址：https://github.com/leavesC/EventLiveData
 
-```kotlin
-    fun postValue(value: T) {
-        ···
-    }
+```groovy
+	allprojects {
+		repositories {
+			maven { url 'https://jitpack.io' }
+		}
+	}
+	
+	dependencies {
+	    implementation 'com.github.leavesC:EventLiveData:1.0.0'
+	}
 ```
 
-#### 三、原理介绍
+### 七、实现原理
 
-EventLiveData 是基于原生 LiveData 来实现的，在理解了 LiveData 的实现原理后，其实我们就可以比较简单地来改造其源码实现自定义要求了。不了解 LiveData 实现原理的同学可以先看下我写的另外一篇文章：[从源码看 Jetpack（3）-LiveData源码解析](https://juejin.im/post/5f05d4a55188252e7811c2af)
+EventLiveData 是基于 LiveData 的源码来改造实现的，在理解了 LiveData 的设计理念和实现原理后，我们就可以比较简单地来实现自定义要求了，这里就简单说下我的实现思路
 
-这里再来简单介绍下 EventLiveData 的实现原理
-
-LiveData 内部包含一个 `mVersion` 来记录**当前值的新旧程度**，当外部传递了新值时（不管是 setValue 还是 postValue），mVersion 均会递增+1
+LiveData 内部包含一个 `mVersion` 变量用来标记**当前值的版本，即值的新旧程度**，当外部传递了新值时（不管是 setValue 还是 postValue），mVersion 均会递增 +1
 
 ```java
     @MainThread
@@ -184,7 +193,7 @@ LiveData 内部包含一个 `mVersion` 来记录**当前值的新旧程度**，�
     }
 ```
 
-而 `considerNotify` 方法就是根据 mLastVersion 的大小来决定是否需要向外部传进来 Observer 回调值，那么我们只要控制 Observer 的 mLastVersion 的初始值大小不就可以避免旧值的通知了吗？
+而 `considerNotify` 方法会根据 mLastVersion 的大小来决定是否需要向 Observer 回调值，那么我们只要控制 Observer 的 mLastVersion 的初始值大小不就可以避免旧值的通知了吗？
 
 ```java
    private void considerNotify(ObserverWrapper observer) {
@@ -219,31 +228,22 @@ LiveData 内部包含一个 `mVersion` 来记录**当前值的新旧程度**，�
     }
 ```
 
-EventLiveData 的实现原理就是基于以上两点，虽然听起来简单，但这都是基于了解了 LiveData 的实现逻辑的基础上，不熟悉的同学可以先看下我对 LiveData 的源码解析文章
+### 八、参考资料
 
-#### 四、引入依赖
+- https://developer.android.google.cn/jetpack/guide
 
-EventLiveData 已开源到 GitHub：https://github.com/leavesC/EventLiveData ，且已发布到第三方代码托管库，读者可以直接以以下方法来引入依赖
+### 九、相关文章推荐
 
-添加远程依赖库地址
+[从源码看 Jetpack（1）-Lifecycle 源码解析](https://juejin.im/post/6847902220755992589)
 
-```groovy
-	allprojects {
-		repositories {
-			maven { url 'https://jitpack.io' }
-		}
-	}
-```
+[从源码看 Jetpack（2）-Lifecycle 衍生](https://juejin.im/post/6847902220760203277)
 
-引入依赖：
+[从源码看 Jetpack（3）-LiveData 源码解析](https://juejin.im/user/923245496518439/posts)
 
-```groovy
-	dependencies {
-	     implementation 'com.github.leavesC:EventLiveData:0.1.0'
-	}
-```
+[从源码看 Jetpack（4）-LiveData 衍生](https://juejin.im/post/6847902222353858567)
 
+[从源码看 Jetpack（5）-Startup 源码详解](https://juejin.im/post/6847902224069165070)
 
+[从源码看 Jetpack（6）-ViewModel 源码详解](https://juejin.im/post/6873356946896846856)
 
-**感谢阅读**
-
+[从源码看 Jetpack（7）-SavedStateHandle 源码详解](https://juejin.cn/post/6874136956347875342)
