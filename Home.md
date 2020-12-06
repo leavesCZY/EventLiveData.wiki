@@ -249,19 +249,3 @@ LiveData 内部包含一个 `mVersion` 变量用来标记**当前值的版本，
 ### 八、参考资料
 
 - https://developer.android.google.cn/jetpack/guide
-
-### 九、相关文章推荐
-
-[从源码看 Jetpack（1）-Lifecycle 源码解析](https://juejin.im/post/6847902220755992589)
-
-[从源码看 Jetpack（2）-Lifecycle 衍生](https://juejin.im/post/6847902220760203277)
-
-[从源码看 Jetpack（3）-LiveData 源码解析](https://juejin.im/user/923245496518439/posts)
-
-[从源码看 Jetpack（4）-LiveData 衍生](https://juejin.im/post/6847902222353858567)
-
-[从源码看 Jetpack（5）-Startup 源码详解](https://juejin.im/post/6847902224069165070)
-
-[从源码看 Jetpack（6）-ViewModel 源码详解](https://juejin.im/post/6873356946896846856)
-
-[从源码看 Jetpack（7）-SavedStateHandle 源码详解](https://juejin.cn/post/6874136956347875342)
